@@ -85,6 +85,15 @@ pub fn unique_name(wanted: &str, taken: impl Fn(&str) -> bool) -> String {
         .expect("counter is unbounded")
 }
 
+/// Number of characters in `name` before its extension: what a rename box
+/// should preselect. Dotfiles and names without a dot count in full.
+pub fn stem_len(name: &str) -> usize {
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => stem.chars().count(),
+        _ => name.chars().count(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,6 +176,17 @@ mod tests {
         assert_eq!(unique_name("a.txt", taken), "a (3).txt");
         assert_eq!(unique_name("New folder", taken), "New folder (3)");
         assert_eq!(unique_name(".hidden", |n| n == ".hidden"), ".hidden (2)");
+    }
+
+    #[test]
+    fn stem_len_counts_chars_before_the_last_extension() {
+        assert_eq!(stem_len("report.txt"), 6);
+        assert_eq!(stem_len("archive.tar.gz"), 11);
+        assert_eq!(stem_len("README"), 6);
+        assert_eq!(stem_len(".bashrc"), 7, "dotfiles have no extension");
+        assert_eq!(stem_len("résumé.pdf"), 6, "counted in chars, not bytes");
+        assert_eq!(stem_len("trailing."), 9);
+        assert_eq!(stem_len(""), 0);
     }
 
     #[test]

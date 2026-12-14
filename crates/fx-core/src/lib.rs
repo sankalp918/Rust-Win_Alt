@@ -6,5 +6,6 @@ pub mod entry;
 pub mod listing;
 pub mod naming;
 pub mod nav;
+pub mod time;
 
 pub use tm_core::model::format_bytes;
