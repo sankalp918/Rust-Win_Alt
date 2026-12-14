@@ -137,6 +137,10 @@ only run there.
   navigate there. Each folder keeps its 64 largest files and folds the rest
   into one tile, so a million-file drive costs kilobytes, not gigabytes.
 
+| | |
+|---|---|
+| ![search across subfolders](docs/explorer-search.png) | ![disk usage treemap](docs/explorer-usage.png) |
+
 ### Safety design
 
 - **Nothing goes through a shell.** Paths are passed as single arguments to
