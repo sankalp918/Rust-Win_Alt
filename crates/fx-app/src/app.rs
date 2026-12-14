@@ -21,6 +21,8 @@ use fx_fs::ops::OpError;
 use fx_fs::size::SizeResult;
 use fx_fs::CancelToken;
 
+use crate::icons::{icon_button, Icon};
+
 const ROW_HEIGHT: f32 = 24.0;
 const REFRESH_EVERY: Duration = Duration::from_secs(3);
 /// Height always kept free below the file table for right-clicking the background.
@@ -511,33 +513,21 @@ impl ExplorerApp {
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            if ui
-                .add_enabled(self.history.can_back(), egui::Button::new("◀"))
-                .on_hover_text("Back")
-                .clicked()
-            {
+            if icon_button(ui, Icon::Back, self.history.can_back(), "Back").clicked() {
                 self.history.back();
                 self.after_navigation();
             }
-            if ui
-                .add_enabled(self.history.can_forward(), egui::Button::new("▶"))
-                .on_hover_text("Forward")
-                .clicked()
-            {
+            if icon_button(ui, Icon::Forward, self.history.can_forward(), "Forward").clicked() {
                 self.history.forward();
                 self.after_navigation();
             }
             let parent = parent_dir(&self.current());
-            if ui
-                .add_enabled(parent.is_some(), egui::Button::new("▲"))
-                .on_hover_text("Up")
-                .clicked()
-            {
+            if icon_button(ui, Icon::Up, parent.is_some(), "Up (Alt+Up)").clicked() {
                 if let Some(p) = parent {
                     self.navigate(p);
                 }
             }
-            if ui.button("⟳").on_hover_text("Refresh (F5)").clicked() {
+            if icon_button(ui, Icon::Refresh, true, "Refresh (F5)").clicked() {
                 self.refresh();
             }
             ui.separator();

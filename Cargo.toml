@@ -7,6 +7,9 @@ members = [
     "crates/fx-core",
     "crates/fx-fs",
     "crates/fx-app",
+    "crates/ev-core",
+    "crates/ev-probe",
+    "crates/ev-app",
 ]
 
 [workspace.package]
@@ -20,6 +23,8 @@ tm-core = { path = "crates/tm-core" }
 tm-probe = { path = "crates/tm-probe" }
 fx-core = { path = "crates/fx-core" }
 fx-fs = { path = "crates/fx-fs" }
+ev-core = { path = "crates/ev-core" }
+ev-probe = { path = "crates/ev-probe" }
 tempfile = "3"
 arc-swap = "1.9"
 sysinfo = "0.40"

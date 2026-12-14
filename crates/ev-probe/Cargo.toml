@@ -1,0 +1,13 @@
+[package]
+name = "ev-probe"
+description = "Event log access for the event viewer: Windows Event Log API, plus a fixture source for development and tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ev-core.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_EventLog", "Win32_System_Time"] }

@@ -1,0 +1,18 @@
+[package]
+name = "ev-app"
+description = "Event viewer desktop application (egui)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "rust-eventviewer"
+path = "src/main.rs"
+
+[dependencies]
+ev-core.workspace = true
+ev-probe.workspace = true
+eframe.workspace = true
+egui.workspace = true
+egui_extras.workspace = true

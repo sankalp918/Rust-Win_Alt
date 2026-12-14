@@ -1,0 +1,10 @@
+[package]
+name = "ev-core"
+description = "Platform-neutral event viewer logic: event model, filters, query building, paging, view model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+fx-core.workspace = true
