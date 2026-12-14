@@ -18,10 +18,13 @@ use fx_core::time::format_timestamp;
 use fx_fs::copy::{transfer, Progress, TransferMode};
 use fx_fs::lister::{ListMessage, Lister};
 use fx_fs::ops::OpError;
+use fx_fs::search::SEARCH_CAP;
 use fx_fs::size::SizeResult;
 use fx_fs::CancelToken;
 
+use crate::deep::{normalize, DeepSearch, DEBOUNCE_MS};
 use crate::icons::{icon_button, Icon};
+use crate::usage::{Usage, UsageAction};
 
 const ROW_HEIGHT: f32 = 24.0;
 const REFRESH_EVERY: Duration = Duration::from_secs(3);
@@ -86,6 +89,17 @@ pub struct ExplorerApp {
     dialog_error: Option<String>,
     dialog_needs_focus: bool,
     properties: Option<Properties>,
+    /// Search the whole tree under the current folder instead of one level.
+    include_subfolders: bool,
+    deep: Option<DeepSearch>,
+    /// When the search text last changed (debounce for subfolder search).
+    filter_changed_at: Option<Instant>,
+    /// Enter or the checkbox was used: start even if the text is unchanged.
+    deep_retrigger: bool,
+    /// Select this path once the listing that is loading has arrived.
+    pending_select: Option<PathBuf>,
+    usage: Option<Usage>,
+    ctx: egui::Context,
     status: Option<(String, bool)>,
     last_refresh: Instant,
     quick_access: Vec<(String, PathBuf)>,
@@ -124,6 +138,13 @@ impl ExplorerApp {
             dialog_error: None,
             dialog_needs_focus: false,
             properties: None,
+            include_subfolders: false,
+            deep: None,
+            filter_changed_at: None,
+            deep_retrigger: false,
+            pending_select: None,
+            usage: None,
+            ctx: ctx.clone(),
             status: None,
             last_refresh: Instant::now(),
             quick_access: fx_fs::places::quick_access(),
@@ -160,6 +181,7 @@ impl ExplorerApp {
         self.selection.clear();
         self.filter.clear();
         self.model.set_filter("");
+        self.stop_deep();
         self.path_text = self.current().to_string_lossy().into_owned();
         self.editing_path = false;
         self.reload();
@@ -167,6 +189,7 @@ impl ExplorerApp {
 
     fn reload(&mut self) {
         self.refresh_pending = false;
+        self.pending_select = None;
         self.entries.clear();
         self.incoming.clear();
         self.show_partial = true;
@@ -188,6 +211,12 @@ impl ExplorerApp {
         self.loading = true;
         self.generation = self.lister.start(self.current());
         self.last_refresh = Instant::now();
+        // Subfolder results go stale after a delete or rename: run them again.
+        if let Some(d) = &mut self.deep {
+            let needle = d.needle().to_string();
+            d.restart(&needle);
+            self.rows_dirty = true;
+        }
     }
 
     fn drain_listing(&mut self) {
@@ -213,6 +242,9 @@ impl ExplorerApp {
                     self.entries = std::mem::take(&mut self.incoming);
                     self.loading = false;
                     self.rows_dirty = true;
+                    if let Some(p) = self.pending_select.take() {
+                        self.selection.set_single(p);
+                    }
                     if std::mem::take(&mut self.refresh_pending) {
                         self.refresh();
                     }
@@ -235,12 +267,11 @@ impl ExplorerApp {
 
     fn rows(&mut self) -> &[Entry] {
         if self.rows_dirty {
-            self.rows_cache = self
-                .model
-                .rows(&self.entries)
-                .into_iter()
-                .cloned()
-                .collect();
+            let source: &[Entry] = match &self.deep {
+                Some(d) => &d.results,
+                None => &self.entries,
+            };
+            self.rows_cache = self.model.rows(source).into_iter().cloned().collect();
             let paths: Vec<PathBuf> = self
                 .rows_cache
                 .iter()
@@ -457,6 +488,95 @@ impl ExplorerApp {
         });
     }
 
+    // ----- subfolder search and disk usage ----------------------------------------
+
+    fn stop_deep(&mut self) {
+        if let Some(mut d) = self.deep.take() {
+            d.stop();
+            self.rows_dirty = true;
+        }
+        self.filter_changed_at = None;
+    }
+
+    /// Start, restart or stop the subfolder search so it matches the search
+    /// box, the checkbox and the folder on screen.
+    fn sync_deep(&mut self) {
+        let want = self.include_subfolders && !self.filter.trim().is_empty();
+        if !want {
+            self.stop_deep();
+            self.deep_retrigger = false;
+            return;
+        }
+        if let Some(at) = self.filter_changed_at {
+            if at.elapsed() < Duration::from_millis(DEBOUNCE_MS) {
+                self.ctx
+                    .request_repaint_after(Duration::from_millis(DEBOUNCE_MS));
+                return;
+            }
+        }
+        self.filter_changed_at = None;
+        let retrigger = std::mem::take(&mut self.deep_retrigger);
+        let root = self.current();
+        let needle = normalize(&self.filter);
+        match &mut self.deep {
+            Some(d) if *d.root() == root => {
+                // After Stop the stored needle is empty: wait for Enter, the
+                // checkbox or an edit rather than restarting on the next frame.
+                let stopped = d.needle().is_empty();
+                let edited = !stopped && d.needle() != needle;
+                if edited || (stopped && retrigger) {
+                    d.restart(&needle);
+                    self.selection.clear();
+                    self.rows_dirty = true;
+                }
+            }
+            _ => {
+                let wake_ctx = self.ctx.clone();
+                self.deep = Some(DeepSearch::start(root, &needle, move || {
+                    wake_ctx.request_repaint()
+                }));
+                self.selection.clear();
+                self.rows_dirty = true;
+            }
+        }
+    }
+
+    fn drain_deep(&mut self) {
+        if let Some(d) = &mut self.deep {
+            if d.drain() {
+                self.rows_dirty = true;
+            }
+        }
+    }
+
+    /// Navigate to the folder holding `path` and select it there.
+    fn open_location(&mut self, path: PathBuf) {
+        let Some(parent) = path.parent().map(|p| p.to_path_buf()) else {
+            return;
+        };
+        self.include_subfolders = false;
+        self.navigate(parent);
+        self.pending_select = Some(path);
+    }
+
+    fn show_usage(&mut self, root: PathBuf) {
+        let wake_ctx = self.ctx.clone();
+        self.usage = Some(Usage::start(root, move || wake_ctx.request_repaint()));
+    }
+
+    fn usage_window(&mut self, ctx: &egui::Context) {
+        let Some(u) = &mut self.usage else {
+            return;
+        };
+        let action = u.show(ctx);
+        if !u.open {
+            self.usage = None;
+        }
+        if let Some(UsageAction::Open(path)) = action {
+            self.navigate(path);
+        }
+    }
+
     // ----- keyboard ---------------------------------------------------------------
 
     fn shortcuts(&mut self, ctx: &egui::Context, dialog_was_open: bool) {
@@ -533,7 +653,8 @@ impl ExplorerApp {
             ui.separator();
 
             let search_width = 220.0;
-            let avail = ui.available_width() - search_width - 16.0;
+            let check_width = 140.0;
+            let avail = ui.available_width() - search_width - check_width - 16.0;
             ui.allocate_ui_with_layout(
                 egui::vec2(avail.max(100.0), ROW_HEIGHT),
                 egui::Layout::left_to_right(egui::Align::Center),
@@ -542,15 +663,33 @@ impl ExplorerApp {
                 },
             );
 
+            let hint = if self.include_subfolders {
+                "Search this folder and subfolders"
+            } else {
+                "Search this folder"
+            };
             let search = ui.add(
                 egui::TextEdit::singleline(&mut self.filter)
-                    .hint_text("Search this folder")
+                    .hint_text(hint)
                     .desired_width(search_width - 8.0),
             );
             self.text_focused |= search.has_focus();
             if search.changed() {
                 self.model.set_filter(&self.filter);
                 self.rows_dirty = true;
+                self.filter_changed_at = Some(Instant::now());
+            }
+            if search.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                self.filter_changed_at = None; // search right now
+                self.deep_retrigger = true;
+            }
+            if ui
+                .checkbox(&mut self.include_subfolders, "Include subfolders")
+                .on_hover_text("Also match files and folders anywhere beneath this folder")
+                .changed()
+            {
+                self.filter_changed_at = None;
+                self.deep_retrigger = true;
             }
         });
     }
@@ -653,6 +792,7 @@ impl ExplorerApp {
         let mut action: Option<Action> = None;
         let clipboard_ready = self.clipboard.is_some();
         let selection = self.selection.clone();
+        let deep_root: Option<PathBuf> = self.deep.as_ref().map(|d| d.root().clone());
 
         // The header row is laid out outside the scrolled body.
         let table_height = (ui.available_height() - ROW_HEIGHT - BACKGROUND_STRIP).max(ROW_HEIGHT);
@@ -698,6 +838,16 @@ impl ExplorerApp {
                             RichText::new(e.name())
                         };
                         ui.label(name);
+                        if let Some(root) = &deep_root {
+                            if let Some(rel) = e
+                                .path()
+                                .parent()
+                                .and_then(|p| p.strip_prefix(root).ok())
+                                .filter(|r| !r.as_os_str().is_empty())
+                            {
+                                ui.weak(format!("in {}", rel.display()));
+                            }
+                        }
                     });
                     row.col(|ui| {
                         ui.label(e.modified.map(format_timestamp).unwrap_or_default());
@@ -721,6 +871,14 @@ impl ExplorerApp {
                     response.context_menu(|ui| {
                         if ui.button("Open").clicked() {
                             opened = Some(e.clone());
+                            ui.close();
+                        }
+                        if deep_root.is_some() && ui.button("Open location").clicked() {
+                            action = Some(Action::OpenLocation(e.path().to_path_buf()));
+                            ui.close();
+                        }
+                        if e.kind == EntryKind::Dir && ui.button("Disk usage").clicked() {
+                            action = Some(Action::DiskUsage(e.path().to_path_buf()));
                             ui.close();
                         }
                         ui.separator();
@@ -779,6 +937,10 @@ impl ExplorerApp {
                 action = Some(Action::Refresh);
                 ui.close();
             }
+            if ui.button("Disk usage of this folder").clicked() {
+                action = Some(Action::DiskUsage(self.current()));
+                ui.close();
+            }
             let label = if self.model.show_hidden() {
                 "Hide hidden items"
             } else {
@@ -832,6 +994,8 @@ impl ExplorerApp {
                 self.dialog_needs_focus = true;
             }
             Action::Refresh => self.refresh(),
+            Action::OpenLocation(path) => self.open_location(path),
+            Action::DiskUsage(path) => self.show_usage(path),
             Action::ToggleHidden => {
                 let show = !self.model.show_hidden();
                 self.model.set_show_hidden(show);
@@ -851,11 +1015,39 @@ impl ExplorerApp {
                 .map(|e| e.size)
                 .sum()
         };
+        let deep_status = self
+            .deep
+            .as_ref()
+            .map(|d| (d.done, d.truncated(), d.error.clone()));
         ui.horizontal(|ui| {
             if self.loading {
                 ui.spinner();
             }
-            ui.label(format!("{total} items"));
+            match deep_status {
+                Some((_, _, Some(err))) => {
+                    ui.colored_label(Color32::from_rgb(200, 60, 60), err);
+                }
+                Some((false, _, None)) => {
+                    ui.spinner();
+                    ui.label(format!("Searching subfolders... {total} found"));
+                    if ui.button("Stop").clicked() {
+                        if let Some(d) = &mut self.deep {
+                            d.stop();
+                        }
+                    }
+                }
+                Some((true, truncated, None)) => {
+                    let cap = if truncated {
+                        format!(" (showing the first {SEARCH_CAP})")
+                    } else {
+                        String::new()
+                    };
+                    ui.label(format!("{total} found in subfolders{cap}"));
+                }
+                None => {
+                    ui.label(format!("{total} items"));
+                }
+            }
             if selected > 0 {
                 ui.separator();
                 ui.label(format!(
@@ -1146,6 +1338,8 @@ enum Action {
     Properties,
     NewFolder,
     Refresh,
+    OpenLocation(PathBuf),
+    DiskUsage(PathBuf),
     ToggleHidden,
 }
 
@@ -1155,10 +1349,13 @@ impl eframe::App for ExplorerApp {
         let dialog_was_open = self.dialog.is_some();
         self.text_focused = false;
         self.drain_listing();
+        self.drain_deep();
+        self.sync_deep();
         self.poll_transfer(&ctx);
         if self.last_refresh.elapsed() > REFRESH_EVERY
             && self.dialog.is_none()
             && self.transfer.is_none()
+            && self.deep.is_none()
             && self.entries.len() < 5000
         {
             self.refresh();
@@ -1182,6 +1379,7 @@ impl eframe::App for ExplorerApp {
 
         self.dialogs(&ctx);
         self.properties_window(&ctx);
+        self.usage_window(&ctx);
         self.shortcuts(&ctx, dialog_was_open);
     }
 }

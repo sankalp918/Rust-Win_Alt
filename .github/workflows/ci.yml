@@ -33,6 +33,7 @@ jobs:
           path: |
             target/release/rust-task-manager.exe
             target/release/rust-explorer.exe
+            target/release/rust-eventviewer.exe
 
   audit:
     runs-on: ubuntu-latest

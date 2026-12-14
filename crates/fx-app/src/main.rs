@@ -3,7 +3,9 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app;
+mod deep;
 mod icons;
+mod usage;
 
 use std::path::PathBuf;
 

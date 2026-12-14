@@ -9,3 +9,4 @@ pub mod nav;
 pub mod time;
 
 pub use tm_core::model::format_bytes;
+pub mod treemap;
