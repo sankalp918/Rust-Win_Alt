@@ -18,11 +18,11 @@ use windows_sys::Win32::System::EventLog::{
     EvtClose, EvtCreateRenderContext, EvtFormatMessage, EvtFormatMessageEvent, EvtGetLogInfo,
     EvtLogNumberOfLogRecords, EvtNext, EvtNextChannelPath, EvtOpenChannelEnum, EvtOpenChannelPath,
     EvtOpenLog, EvtOpenPublisherMetadata, EvtQuery, EvtQueryChannelPath, EvtQueryReverseDirection,
-    EvtQueryTolerateQueryErrors, EvtRender, EvtRenderContextSystem, EvtRenderEventValues,
-    EvtRenderEventXml, EvtSystemChannel, EvtSystemComputer, EvtSystemEventID,
-    EvtSystemEventRecordId, EvtSystemLevel, EvtSystemProviderName, EvtSystemTask,
-    EvtSystemTimeCreated, EvtVarTypeByte, EvtVarTypeFileTime, EvtVarTypeString, EvtVarTypeUInt16,
-    EvtVarTypeUInt32, EvtVarTypeUInt64, EVT_HANDLE, EVT_VARIANT,
+    EvtRender, EvtRenderContextSystem, EvtRenderEventValues, EvtRenderEventXml, EvtSystemChannel,
+    EvtSystemComputer, EvtSystemEventID, EvtSystemEventRecordId, EvtSystemLevel,
+    EvtSystemProviderName, EvtSystemTask, EvtSystemTimeCreated, EvtVarTypeByte, EvtVarTypeFileTime,
+    EvtVarTypeString, EvtVarTypeUInt16, EvtVarTypeUInt32, EvtVarTypeUInt64, EVT_HANDLE,
+    EVT_VARIANT,
 };
 use windows_sys::Win32::System::Time::GetTimeZoneInformation;
 
@@ -109,13 +109,16 @@ impl WinSource {
     fn open_query(&self, channel: &str, xpath: &str) -> Result<Handle, SourceError> {
         let path = wide(channel)?;
         let query = wide(xpath)?;
+        // No EvtQueryTolerateQueryErrors: with it a missing channel, a denied
+        // log or a bad XPath "succeed" here and only fail at the first read.
+        // Failing now lets the window show the reason straight away.
         // SAFETY: both strings are NUL-terminated and outlive the call.
         let h = unsafe {
             EvtQuery(
                 0,
                 path.as_ptr(),
                 query.as_ptr(),
-                EvtQueryChannelPath | EvtQueryReverseDirection | EvtQueryTolerateQueryErrors,
+                EvtQueryChannelPath | EvtQueryReverseDirection,
             )
         };
         if h == 0 {

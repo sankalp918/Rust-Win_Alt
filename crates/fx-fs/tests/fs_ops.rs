@@ -35,7 +35,10 @@ fn read_entry_reports_kind_size_hidden_and_symlinks() {
     assert_eq!(a.size, 5);
     assert!(a.modified.is_some());
     assert!(!a.hidden);
-    assert!(read_entry(&t.path().join(".hidden")).unwrap().hidden);
+    // A leading dot hides a file on Unix; on Windows "hidden" is a file
+    // attribute, which a plain write does not set.
+    let dot_hidden = read_entry(&t.path().join(".hidden")).unwrap().hidden;
+    assert_eq!(dot_hidden, cfg!(not(windows)));
     assert_eq!(
         read_entry(&t.path().join("sub")).unwrap().kind,
         EntryKind::Dir
