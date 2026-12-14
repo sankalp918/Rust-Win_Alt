@@ -6,5 +6,8 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod history;
 pub mod model;
 pub mod policy;
+pub mod sampler;
+pub mod source;
