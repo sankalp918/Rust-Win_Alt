@@ -23,6 +23,8 @@ use fx_fs::CancelToken;
 
 const ROW_HEIGHT: f32 = 24.0;
 const REFRESH_EVERY: Duration = Duration::from_secs(3);
+/// Height always kept free below the file table for right-clicking the background.
+const BACKGROUND_STRIP: f32 = 36.0;
 /// While a big folder streams in, re-sort what has arrived at most this often.
 const PARTIAL_PAINT_EVERY: Duration = Duration::from_millis(250);
 const FOLDER_COLOR: Color32 = Color32::from_rgb(222, 178, 68);
@@ -136,8 +138,16 @@ impl ExplorerApp {
     }
 
     fn navigate(&mut self, path: PathBuf) {
+        // Typed names such as "Documents" are relative to the folder on
+        // screen, never to the process working directory.
+        let path = if path.is_absolute() {
+            path
+        } else {
+            self.current().join(path)
+        };
         if !path.is_dir() {
             self.set_status(format!("{} is not a folder.", path.display()), true);
+            self.path_text = self.current().to_string_lossy().into_owned();
             return;
         }
         self.history.go(path);
@@ -154,6 +164,7 @@ impl ExplorerApp {
     }
 
     fn reload(&mut self) {
+        self.refresh_pending = false;
         self.entries.clear();
         self.incoming.clear();
         self.show_partial = true;
@@ -246,7 +257,8 @@ impl ExplorerApp {
     // ----- actions ----------------------------------------------------------------
 
     fn open_entry(&mut self, entry: &Entry) {
-        if entry.is_dir_like() {
+        let dir_link = entry.kind == EntryKind::Symlink && entry.path().is_dir();
+        if entry.is_dir_like() || dir_link {
             self.navigate(entry.path().to_path_buf());
         } else if let Err(e) = fx_fs::open::open_path(entry.path()) {
             self.set_status(e.to_string(), true);
@@ -321,9 +333,6 @@ impl ExplorerApp {
             last: None,
             mode,
         });
-        if mode == TransferMode::Move {
-            self.clipboard = None;
-        }
     }
 
     fn poll_transfer(&mut self, ctx: &egui::Context) {
@@ -338,6 +347,10 @@ impl ExplorerApp {
             self.transfer = None;
             match result {
                 Ok(()) => {
+                    if mode == TransferMode::Move {
+                        // The sources are gone; a second paste would fail.
+                        self.clipboard = None;
+                    }
                     let verb = if mode == TransferMode::Copy {
                         "Copied"
                     } else {
@@ -651,6 +664,8 @@ impl ExplorerApp {
         let clipboard_ready = self.clipboard.is_some();
         let selection = self.selection.clone();
 
+        // The header row is laid out outside the scrolled body.
+        let table_height = (ui.available_height() - ROW_HEIGHT - BACKGROUND_STRIP).max(ROW_HEIGHT);
         let body = TableBuilder::new(ui)
             .striped(true)
             .resizable(true)
@@ -661,6 +676,9 @@ impl ExplorerApp {
             .column(TableColumn::initial(110.0).at_least(70.0).clip(true))
             .column(TableColumn::initial(90.0).at_least(60.0))
             .min_scrolled_height(0.0)
+            // Leave a strip below the rows so the background context menu
+            // (New folder, Paste, ...) stays reachable in long folders.
+            .max_scroll_height(table_height)
             .header(ROW_HEIGHT, |mut header| {
                 for col in ListColumn::ALL {
                     header.col(|ui| {
@@ -867,6 +885,10 @@ impl ExplorerApp {
                             fx_core::entry::display_name(&p.current)
                         ),
                     ),
+                    Some(p) if p.files_total > 0 => (
+                        p.files_done as f32 / p.files_total as f32,
+                        format!("{} / {} files", p.files_done, p.files_total),
+                    ),
                     _ => (0.0, "Preparing...".to_string()),
                 };
                 let verb = if t.mode == TransferMode::Copy {
@@ -1020,12 +1042,12 @@ impl ExplorerApp {
                 match dialog {
                     Dialog::Delete { paths } => self.do_delete(paths),
                     Dialog::Rename { path, text } => {
-                        self.selection.set_single(path.with_file_name(text.trim()));
+                        self.selection.set_single(path.with_file_name(&text));
                         self.refresh();
                     }
                     Dialog::NewFolder { text } => {
                         self.selection
-                            .set_single(self.history.current().join(text.trim()));
+                            .set_single(self.history.current().join(&text));
                         self.refresh();
                     }
                     Dialog::Message { .. } => self.refresh(),

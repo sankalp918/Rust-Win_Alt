@@ -80,7 +80,7 @@ pub fn transfer_with_options(
     let dest_canon = fs::canonicalize(dest_dir)?;
 
     // Validate everything before touching anything.
-    let mut plan: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(sources.len());
+    let mut plan: Vec<(PathBuf, PathBuf, bool)> = Vec::with_capacity(sources.len());
     for src in sources {
         let meta = fs::symlink_metadata(src).map_err(|_| OpError::NotFound)?;
         let name = src
@@ -96,11 +96,11 @@ pub fn transfer_with_options(
                 return Err(OpError::IntoItself);
             }
         }
-        plan.push((src.clone(), target));
+        plan.push((src.clone(), target, meta.file_type().is_symlink()));
     }
 
     let mut state = State::new(sources, cancel, progress)?;
-    for (src, target) in plan {
+    for (src, target, is_link) in plan {
         state.current = src.clone();
         let moved_by_rename = mode == TransferMode::Move
             && !options.force_copy_on_move
@@ -111,6 +111,14 @@ pub fn transfer_with_options(
             state.files_done += files;
             state.report();
             continue;
+        }
+        if is_link && mode == TransferMode::Move {
+            // Links are never copied, so a move that could not rename it has
+            // nothing to fall back on.
+            return Err(OpError::Unsupported(format!(
+                "{} is a link and cannot be moved there; it was left in place",
+                src.display()
+            )));
         }
         if let Err(e) = state.copy_item(&src, &target) {
             // Roll back this top-level item, but only if this operation

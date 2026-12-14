@@ -207,3 +207,40 @@ fn listing_fifty_thousand_entries_stays_fast() {
     .unwrap();
     assert!(seen <= fx_fs::FIRST_BATCH, "cancel ignored: {seen} entries");
 }
+
+/// A link that cannot be renamed into place is reported as left behind, not
+/// as "copied"; links are never copied.
+#[cfg(unix)]
+#[test]
+fn moving_a_link_without_rename_reports_it_was_left_in_place() {
+    use fx_fs::copy::{transfer_with_options, Options};
+    let t = tempfile::tempdir().unwrap();
+    touch(&t.path().join("real.txt"), b"r");
+    std::os::unix::fs::symlink(t.path().join("real.txt"), t.path().join("link")).unwrap();
+    let dest = t.path().join("dest");
+    fs::create_dir(&dest).unwrap();
+    let (tx, _rx) = mpsc::channel();
+    let err = transfer_with_options(
+        &[t.path().join("link")],
+        &dest,
+        TransferMode::Move,
+        &CancelToken::new(),
+        &tx,
+        Options {
+            force_copy_on_move: true,
+        },
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, OpError::Unsupported(ref m) if m.contains("left in place")),
+        "{err:?}"
+    );
+    assert!(
+        fs::symlink_metadata(t.path().join("link")).is_ok(),
+        "link must survive"
+    );
+    assert!(
+        fs::symlink_metadata(dest.join("link")).is_err(),
+        "nothing at destination"
+    );
+}

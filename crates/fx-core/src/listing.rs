@@ -109,33 +109,51 @@ impl ListingModel {
 
     /// Entries to display, in order. Folders always come first.
     pub fn rows<'a>(&mut self, entries: &'a [Entry]) -> Vec<&'a Entry> {
-        let mut rows: Vec<&Entry> = entries
+        // Sort keys are computed once per row, not once per comparison: a
+        // 50 000-entry folder compares about a million pairs per sort.
+        struct Keyed<'a> {
+            entry: &'a Entry,
+            name_lower: String,
+            type_lower: String,
+        }
+        let want_type = self.column == ListColumn::Type;
+        let mut rows: Vec<Keyed<'a>> = entries
             .iter()
             .filter(|e| self.show_hidden || !e.hidden)
-            .filter(|e| {
-                self.filter_lower.is_empty() || e.name().to_lowercase().contains(&self.filter_lower)
+            .filter_map(|e| {
+                let name_lower = e.name().to_lowercase();
+                if !self.filter_lower.is_empty() && !name_lower.contains(&self.filter_lower) {
+                    return None;
+                }
+                let type_lower = if want_type {
+                    e.type_label().to_lowercase()
+                } else {
+                    String::new()
+                };
+                Some(Keyed {
+                    entry: e,
+                    name_lower,
+                    type_lower,
+                })
             })
             .collect();
         let column = self.column;
         let descending = self.descending;
         rows.sort_by(|a, b| {
-            let group = dir_rank(a).cmp(&dir_rank(b));
+            let group = dir_rank(a.entry).cmp(&dir_rank(b.entry));
             if group != Ordering::Equal {
                 return group;
             }
             let ord = match column {
-                ListColumn::Name => natural_cmp(a.name(), b.name()),
-                ListColumn::Modified => a.modified.cmp(&b.modified),
-                ListColumn::Type => a
-                    .type_label()
-                    .to_lowercase()
-                    .cmp(&b.type_label().to_lowercase()),
-                ListColumn::Size => a.size.cmp(&b.size),
+                ListColumn::Name => natural_cmp_folded(&a.name_lower, &b.name_lower),
+                ListColumn::Modified => a.entry.modified.cmp(&b.entry.modified),
+                ListColumn::Type => a.type_lower.cmp(&b.type_lower),
+                ListColumn::Size => a.entry.size.cmp(&b.entry.size),
             };
             let ord = if descending { ord.reverse() } else { ord };
-            ord.then_with(|| natural_cmp(a.name(), b.name()))
+            ord.then_with(|| natural_cmp_folded(&a.name_lower, &b.name_lower))
         });
-        rows
+        rows.into_iter().map(|k| k.entry).collect()
     }
 }
 
@@ -149,7 +167,11 @@ fn dir_rank(e: &Entry) -> u8 {
 /// Case-insensitive comparison where digit runs compare numerically, so
 /// `file2` sorts before `file10`.
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let (a, b) = (a.to_lowercase(), b.to_lowercase());
+    natural_cmp_folded(&a.to_lowercase(), &b.to_lowercase())
+}
+
+/// [`natural_cmp`] for strings that are already lower-cased.
+fn natural_cmp_folded(a: &str, b: &str) -> Ordering {
     let (mut ia, mut ib) = (a.chars().peekable(), b.chars().peekable());
     loop {
         match (ia.peek().copied(), ib.peek().copied()) {
@@ -419,6 +441,27 @@ mod tests {
         assert_eq!(sel.paths(), vec![order[0].clone()]);
         sel.retain_existing(&order[1..]);
         assert!(sel.is_empty(), "selection drops paths that vanished");
+    }
+
+    #[test]
+    fn type_sort_groups_by_label_case_insensitively_with_name_tiebreak() {
+        let mk =
+            |n: &str, k: EntryKind| Entry::new(PathBuf::from(format!("/d/{n}")), k, 0, None, false);
+        let entries = vec![
+            mk("b.TXT", EntryKind::File),
+            mk("a.txt", EntryKind::File),
+            mk("z.jpg", EntryKind::File),
+            mk("photos", EntryKind::Dir),
+            mk("README", EntryKind::File),
+        ];
+        let mut m = ListingModel::default();
+        m.click_column(ListColumn::Type);
+        let names: Vec<&str> = m.rows(&entries).iter().map(|e| e.name()).collect();
+        assert_eq!(names, vec!["photos", "README", "z.jpg", "a.txt", "b.TXT"]);
+        m.click_column(ListColumn::Type);
+        let names: Vec<&str> = m.rows(&entries).iter().map(|e| e.name()).collect();
+        assert_eq!(names, vec!["photos", "a.txt", "b.TXT", "z.jpg", "README"]);
+        assert_eq!(natural_cmp("File10", "file9"), Ordering::Greater);
     }
 
     /// Load simulation: a 50 000-entry folder sorts, re-sorts and filters in
