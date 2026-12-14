@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use windows_sys::Win32::Storage::FileSystem::GetLogicalDrives;
 use windows_sys::Win32::UI::Shell::{
     SHFileOperationW, ShellExecuteW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
-    FO_DELETE, SHFILEOPSTRUCTW,
+    FOF_WANTNUKEWARNING, FO_DELETE, SHFILEOPSTRUCTW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -63,7 +63,10 @@ pub fn shell_open(path: &Path) -> Result<(), OpError> {
     }
 }
 
-/// Send one item to the Recycle Bin, silently, without confirmation dialogs.
+/// Send one item to the Recycle Bin without the shell's own confirmation
+/// dialog (the app already asked). `FOF_WANTNUKEWARNING` keeps the shell's
+/// warning when an item cannot be recycled and would be destroyed instead,
+/// which happens on removable and network drives.
 pub fn recycle(path: &Path) -> Result<(), OpError> {
     let abs = absolute(path)?;
     if !crate::ops::exists_no_follow(&abs) {
@@ -77,7 +80,11 @@ pub fn recycle(path: &Path) -> Result<(), OpError> {
         wFunc: FO_DELETE,
         pFrom: from.as_ptr(),
         pTo: std::ptr::null(),
-        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI) as u16,
+        fFlags: (FOF_ALLOWUNDO
+            | FOF_NOCONFIRMATION
+            | FOF_WANTNUKEWARNING
+            | FOF_SILENT
+            | FOF_NOERRORUI) as u16,
         fAnyOperationsAborted: 0,
         hNameMappings: std::ptr::null_mut(),
         lpszProgressTitle: std::ptr::null(),

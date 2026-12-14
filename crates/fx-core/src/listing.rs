@@ -420,4 +420,60 @@ mod tests {
         sel.retain_existing(&order[1..]);
         assert!(sel.is_empty(), "selection drops paths that vanished");
     }
+
+    /// Load simulation: a 50 000-entry folder sorts, re-sorts and filters in
+    /// bounded time, and a selection over all of it stays cheap.
+    #[test]
+    fn fifty_thousand_entries_sort_and_filter_quickly() {
+        use std::time::Instant;
+        let entries: Vec<Entry> = (0..50_000u32)
+            .map(|i| {
+                let kind = if i % 10 == 0 {
+                    EntryKind::Dir
+                } else {
+                    EntryKind::File
+                };
+                Entry::new(
+                    PathBuf::from(format!("/big/item{}.{}", i * 7919 % 50_000, i % 3)),
+                    kind,
+                    u64::from(i % 4096) * 1024,
+                    Some(1_700_000_000 + u64::from(i % 86_400)),
+                    i % 97 == 0,
+                )
+            })
+            .collect();
+        let mut m = ListingModel::default();
+        let started = Instant::now();
+        assert!(m.rows(&entries).len() < 50_000, "hidden ones are filtered");
+        for col in ListColumn::ALL {
+            m.click_column(col);
+            m.rows(&entries);
+        }
+        m.set_show_hidden(true);
+        assert_eq!(m.rows(&entries).len(), 50_000);
+        m.set_filter("item4");
+        let filtered = m.rows(&entries);
+        assert!(!filtered.is_empty() && filtered.len() < 50_000);
+        let sorting = started.elapsed();
+        assert!(sorting.as_secs() < 5, "6 sorts + filter took {sorting:?}");
+
+        m.set_filter("");
+        let order: Vec<PathBuf> = m
+            .rows(&entries)
+            .iter()
+            .map(|e| e.path().to_path_buf())
+            .collect();
+        let mut sel = Selection::default();
+        let started = Instant::now();
+        sel.select_all(&order);
+        let hits = order.iter().filter(|p| sel.contains(p)).count();
+        assert_eq!(hits, 50_000);
+        sel.retain_existing(&order[..25_000]);
+        assert_eq!(sel.len(), 25_000);
+        let selecting = started.elapsed();
+        assert!(
+            selecting.as_secs() < 2,
+            "selection over 50k took {selecting:?}"
+        );
+    }
 }

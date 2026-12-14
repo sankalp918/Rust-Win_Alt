@@ -9,17 +9,24 @@ pub fn open_path(path: &Path) -> Result<(), OpError> {
     if !crate::ops::exists_no_follow(path) {
         return Err(OpError::NotFound);
     }
+    // Absolute, so the launcher can never read the argument as an option
+    // (xdg-open has no `--` and rejects anything starting with a dash).
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(path)
+    };
     #[cfg(windows)]
     {
-        crate::win::shell_open(path)
+        crate::win::shell_open(&path)
     }
     #[cfg(target_os = "macos")]
     {
-        spawn_detached("open", path)
+        spawn_detached("open", &path)
     }
     #[cfg(all(not(windows), not(target_os = "macos")))]
     {
-        spawn_detached("xdg-open", path)
+        spawn_detached("xdg-open", &path)
     }
 }
 
@@ -27,7 +34,6 @@ pub fn open_path(path: &Path) -> Result<(), OpError> {
 fn spawn_detached(program: &str, path: &Path) -> Result<(), OpError> {
     use std::process::{Command, Stdio};
     Command::new(program)
-        .arg("--")
         .arg(path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

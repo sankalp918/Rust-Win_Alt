@@ -27,7 +27,9 @@ impl NameError {
             NameError::Empty => "Enter a name.",
             NameError::Reserved => "That name is reserved by the operating system.",
             NameError::Separator => "A name cannot contain / or \\.",
-            NameError::IllegalChar => "A name cannot contain < > : \" | ? * or control characters.",
+            NameError::IllegalChar => {
+                "A name cannot contain < > : \" | ? * or invisible control characters."
+            }
             NameError::TrailingDotOrSpace => "A name cannot end with a dot or a space.",
             NameError::TooLong => "That name is too long (255 bytes at most).",
         }
@@ -50,10 +52,11 @@ pub fn validate_name(name: &str) -> Result<(), NameError> {
     if name.contains(['/', '\\']) {
         return Err(NameError::Separator);
     }
-    if name
-        .chars()
-        .any(|c| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
-    {
+    if name.chars().any(|c| {
+        c.is_control()
+            || is_invisible_format_char(c)
+            || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*')
+    }) {
         return Err(NameError::IllegalChar);
     }
     if name.ends_with(['.', ' ']) {
@@ -67,6 +70,20 @@ pub fn validate_name(name: &str) -> Result<(), NameError> {
         return Err(NameError::Reserved);
     }
     Ok(())
+}
+
+/// Zero-width and bidirectional format characters: invisible, and the classic
+/// way to disguise `evil.exe` as `evilexe.png` in a file list.
+fn is_invisible_format_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}'            // Arabic letter mark
+        | '\u{200B}'..='\u{200F}' // zero width space/joiners, LRM, RLM
+        | '\u{202A}'..='\u{202E}' // LRE, RLE, PDF, LRO, RLO
+        | '\u{2060}'..='\u{2064}' // word joiner, invisible operators
+        | '\u{2066}'..='\u{2069}' // LRI, RLI, FSI, PDI
+        | '\u{FEFF}'              // byte order mark
+    )
 }
 
 /// First name of the form `name`, `name (2)`, `name (3)`... that `taken` rejects.
@@ -176,6 +193,26 @@ mod tests {
         assert_eq!(unique_name("a.txt", taken), "a (3).txt");
         assert_eq!(unique_name("New folder", taken), "New folder (3)");
         assert_eq!(unique_name(".hidden", |n| n == ".hidden"), ".hidden (2)");
+    }
+
+    #[test]
+    fn bidi_and_zero_width_format_characters_are_rejected() {
+        // "photo\u{202E}gnp.exe" displays as "photoexe.png" in many UIs.
+        assert_eq!(
+            validate_name("photo\u{202E}gnp.exe"),
+            Err(NameError::IllegalChar)
+        );
+        for c in [
+            '\u{200B}', '\u{200E}', '\u{2066}', '\u{2069}', '\u{FEFF}', '\u{061C}',
+        ] {
+            assert_eq!(
+                validate_name(&format!("a{c}b")),
+                Err(NameError::IllegalChar),
+                "{c:?}"
+            );
+        }
+        assert_eq!(validate_name("résumé (final).pdf"), Ok(()));
+        assert_eq!(validate_name("日本語.txt"), Ok(()));
     }
 
     #[test]

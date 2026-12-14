@@ -48,7 +48,8 @@ pub fn trash_with_data_home(path: &Path, data_home: &Path) -> Result<(), OpError
         .to_string_lossy()
         .into_owned();
     let name = unique_name(&wanted, |n| {
-        files.join(n).exists() || info.join(format!("{n}.trashinfo")).exists()
+        crate::ops::exists_no_follow(&files.join(n))
+            || crate::ops::exists_no_follow(&info.join(format!("{n}.trashinfo")))
     });
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -60,7 +61,16 @@ pub fn trash_with_data_home(path: &Path, data_home: &Path) -> Result<(), OpError
         percent_encode(path.to_string_lossy().as_bytes())
     );
     let info_path = info.join(format!("{name}.trashinfo"));
-    fs::write(&info_path, body)?;
+    // O_EXCL: the spec says the info file reserves the name, and an exclusive
+    // create can never write through a symlink someone planted here.
+    {
+        use std::io::Write;
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&info_path)?;
+        f.write_all(body.as_bytes())?;
+    }
     match fs::rename(&path, files.join(&name)) {
         Ok(()) => Ok(()),
         Err(e) => {

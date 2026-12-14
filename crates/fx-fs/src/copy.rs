@@ -113,8 +113,11 @@ pub fn transfer_with_options(
             continue;
         }
         if let Err(e) = state.copy_item(&src, &target) {
-            // Roll back this top-level item; earlier items stay.
-            let _ = remove_any(&target);
+            // Roll back this top-level item, but only if this operation
+            // created it: a loser of a naming race must not delete the winner.
+            if state.created_target {
+                let _ = remove_any(&target);
+            }
             return Err(e);
         }
         if mode == TransferMode::Move {
@@ -139,6 +142,8 @@ struct State<'a> {
     files_total: u64,
     skipped: u64,
     skipped_in_current: u64,
+    /// True once the current top-level target exists because of us.
+    created_target: bool,
     current: PathBuf,
     sizes: Vec<(PathBuf, u64, u64)>,
 }
@@ -167,6 +172,7 @@ impl<'a> State<'a> {
             files_total,
             skipped,
             skipped_in_current: 0,
+            created_target: false,
             current: PathBuf::new(),
             sizes,
         })
@@ -201,6 +207,7 @@ impl<'a> State<'a> {
 
     fn copy_item(&mut self, src: &Path, target: &Path) -> Result<(), OpError> {
         self.skipped_in_current = 0;
+        self.created_target = false;
         let meta = fs::symlink_metadata(src)?;
         if meta.file_type().is_symlink() {
             self.skipped_in_current += 1;
@@ -216,6 +223,7 @@ impl<'a> State<'a> {
     fn copy_dir(&mut self, src: &Path, target: &Path) -> Result<(), OpError> {
         self.check_cancel()?;
         fs::create_dir(target)?;
+        self.created_target = true;
         for item in fs::read_dir(src)? {
             self.check_cancel()?;
             let item = item?;
@@ -237,8 +245,9 @@ impl<'a> State<'a> {
         self.check_cancel()?;
         self.current = src.to_path_buf();
         let staging = staging_path(target);
-        let result = self.copy_file_inner(src, target, &staging);
-        if result.is_err() {
+        let mut staging_created = false;
+        let result = self.copy_file_inner(src, target, &staging, &mut staging_created);
+        if result.is_err() && staging_created {
             let _ = fs::remove_file(&staging);
         }
         result
@@ -249,12 +258,14 @@ impl<'a> State<'a> {
         src: &Path,
         target: &Path,
         staging: &Path,
+        staging_created: &mut bool,
     ) -> Result<(), OpError> {
         let mut input = File::open(src)?;
         let mut output = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(staging)?;
+        *staging_created = true;
         let mut buf = vec![0u8; CHUNK];
         loop {
             self.check_cancel()?;
@@ -268,13 +279,11 @@ impl<'a> State<'a> {
         }
         output.flush()?;
         if let Ok(meta) = fs::metadata(src) {
-            let _ = fs::set_permissions(staging, meta.permissions());
+            let _ = fs::set_permissions(staging, plain_permissions(meta.permissions()));
         }
         drop(output);
-        if exists_no_follow(target) {
-            return Err(OpError::Exists);
-        }
-        fs::rename(staging, target)?;
+        publish(staging, target)?;
+        self.created_target = true;
         self.files_done += 1;
         self.report();
         Ok(())
@@ -317,14 +326,58 @@ fn count_links(root: &Path) -> u64 {
     n
 }
 
-/// Hidden staging name beside the target, unique to this process.
+/// Move the finished staging file to `target` without ever replacing an
+/// existing file, even one that appeared after our earlier check.
+fn publish(staging: &Path, target: &Path) -> Result<(), OpError> {
+    #[cfg(unix)]
+    {
+        // link(2) fails with EEXIST if the target exists: an atomic no-clobber.
+        match fs::hard_link(staging, target) {
+            Ok(()) => {
+                let _ = fs::remove_file(staging);
+                return Ok(());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Err(OpError::Exists);
+            }
+            // Some filesystems (FAT, some network shares) cannot link; fall through.
+            Err(_) => {}
+        }
+    }
+    // Windows: MoveFileExW without REPLACE_EXISTING, which already refuses to clobber.
+    if exists_no_follow(target) {
+        return Err(OpError::Exists);
+    }
+    fs::rename(staging, target)?;
+    Ok(())
+}
+
+/// Permissions for a copy: read/write/execute bits only, never setuid,
+/// setgid or sticky.
+fn plain_permissions(p: fs::Permissions) -> fs::Permissions {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::Permissions::from_mode(p.mode() & 0o777)
+    }
+    #[cfg(not(unix))]
+    {
+        p
+    }
+}
+
+/// Hidden staging name beside the target, unique to this process and this
+/// file operation.
 fn staging_path(target: &Path) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     let name = target
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let dir = target.parent().unwrap_or(Path::new("."));
-    dir.join(format!(".~{name}.{}.part", std::process::id()))
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    dir.join(format!(".~{name}.{}-{seq}.part", std::process::id()))
 }
 
 /// Remove a file, symlink or directory tree without following links.

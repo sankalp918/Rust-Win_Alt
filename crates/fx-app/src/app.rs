@@ -23,6 +23,8 @@ use fx_fs::CancelToken;
 
 const ROW_HEIGHT: f32 = 24.0;
 const REFRESH_EVERY: Duration = Duration::from_secs(3);
+/// While a big folder streams in, re-sort what has arrived at most this often.
+const PARTIAL_PAINT_EVERY: Duration = Duration::from_millis(250);
 const FOLDER_COLOR: Color32 = Color32::from_rgb(222, 178, 68);
 const FILE_COLOR: Color32 = Color32::from_rgb(150, 160, 175);
 
@@ -61,6 +63,7 @@ pub struct ExplorerApp {
     entries: Vec<Entry>,
     incoming: Vec<Entry>,
     show_partial: bool,
+    last_partial_paint: Instant,
     loading: bool,
     /// A refresh was asked for while a listing was still running.
     refresh_pending: bool,
@@ -99,6 +102,7 @@ impl ExplorerApp {
             entries: Vec::new(),
             incoming: Vec::new(),
             show_partial: true,
+            last_partial_paint: Instant::now(),
             loading: false,
             refresh_pending: false,
             list_error: None,
@@ -181,10 +185,15 @@ impl ExplorerApp {
                     entries,
                 } if generation == self.generation => {
                     self.incoming.extend(entries);
-                    if self.show_partial {
-                        // First load of a folder: paint what we have so far.
+                    // First load of a folder: paint the first batch at once,
+                    // then at most a few times a second (each paint re-sorts).
+                    if self.show_partial
+                        && (self.entries.is_empty()
+                            || self.last_partial_paint.elapsed() >= PARTIAL_PAINT_EVERY)
+                    {
                         self.entries.clone_from(&self.incoming);
                         self.rows_dirty = true;
+                        self.last_partial_paint = Instant::now();
                     }
                 }
                 ListMessage::Done { generation } if generation == self.generation => {
@@ -295,13 +304,16 @@ impl ExplorerApp {
         let (dtx, drx) = mpsc::channel();
         let cancel = CancelToken::new();
         let token = cancel.clone();
-        std::thread::Builder::new()
+        let spawned = std::thread::Builder::new()
             .name("fx-transfer".into())
             .spawn(move || {
                 let result = transfer(&paths, &dest, mode, &token, &ptx);
                 let _ = dtx.send(result);
-            })
-            .expect("spawn transfer thread");
+            });
+        if let Err(e) = spawned {
+            self.set_status(format!("Could not start the copy: {e}"), true);
+            return;
+        }
         self.transfer = Some(Transfer {
             rx: prx,
             done: drx,
@@ -410,13 +422,16 @@ impl ExplorerApp {
             let (tx, rx) = mpsc::channel();
             let token = cancel.clone();
             let path = entry.path().to_path_buf();
-            std::thread::Builder::new()
+            let spawned = std::thread::Builder::new()
                 .name("fx-size".into())
                 .spawn(move || {
                     let _ = tx.send(fx_fs::size::dir_size(&path, &token));
-                })
-                .expect("spawn size thread");
-            size_rx = Some(rx);
+                });
+            // If the thread cannot start the receiver simply never fires and
+            // the window shows "Calculating..."; the size is not essential.
+            if spawned.is_ok() {
+                size_rx = Some(rx);
+            }
         }
         self.properties = Some(Properties {
             entry,
