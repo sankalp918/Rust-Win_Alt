@@ -189,21 +189,15 @@ impl TaskManagerApp {
             .header(ROW_HEIGHT, |mut header| {
                 for column in Column::ALL {
                     header.col(|ui| {
-                        let arrow = if sort.column == column {
-                            if sort.descending {
-                                " ▼"
-                            } else {
-                                " ▲"
-                            }
-                        } else {
-                            ""
-                        };
-                        let text = RichText::new(format!("{}{arrow}", column.title())).strong();
+                        let text = RichText::new(column.title()).strong();
                         if ui
                             .add(egui::Label::new(text).sense(Sense::click()))
                             .clicked()
                         {
                             clicked_column = Some(column);
+                        }
+                        if sort.column == column {
+                            sort_arrow(ui, sort.descending);
                         }
                     });
                 }
@@ -466,6 +460,30 @@ impl eframe::App for TaskManagerApp {
         });
         self.confirm_dialog(ctx);
     }
+}
+
+/// Small painted triangle; drawn rather than typed so it never depends on
+/// which glyphs the bundled fonts happen to contain.
+fn sort_arrow(ui: &mut egui::Ui, descending: bool) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), Sense::hover());
+    let c = rect.center();
+    let (top, bottom) = (c.y - 3.0, c.y + 3.0);
+    let pts = if descending {
+        vec![
+            egui::pos2(c.x - 4.0, top),
+            egui::pos2(c.x + 4.0, top),
+            egui::pos2(c.x, bottom),
+        ]
+    } else {
+        vec![
+            egui::pos2(c.x, top),
+            egui::pos2(c.x + 4.0, bottom),
+            egui::pos2(c.x - 4.0, bottom),
+        ]
+    };
+    let color = ui.visuals().strong_text_color();
+    ui.painter()
+        .add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
 }
 
 fn stat_tile(ui: &mut egui::Ui, title: &str, value: &str, accent: Color32) {
