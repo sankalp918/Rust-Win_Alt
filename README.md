@@ -161,7 +161,9 @@ only run there.
 - **Recycle Bin, never destroy.** The Windows delete asks the shell for the
   undo-able operation and keeps its warning for items that cannot be recycled.
 - **`unsafe` is forbidden** everywhere except one Windows module with three
-  shell calls (open, recycle, list drives).
+  shell calls (open, recycle, list drives) and one non-replacing file move
+  (`std::fs::rename` would overwrite on Windows; `MoveFileExW` with no flags
+  refuses to).
 
 ## Event Viewer
 

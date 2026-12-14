@@ -352,12 +352,21 @@ fn publish(staging: &Path, target: &Path) -> Result<(), OpError> {
             Err(_) => {}
         }
     }
-    // Windows: MoveFileExW without REPLACE_EXISTING, which already refuses to clobber.
-    if exists_no_follow(target) {
-        return Err(OpError::Exists);
+    #[cfg(windows)]
+    {
+        // MoveFileExW with no flags refuses to replace: an atomic no-clobber.
+        // (std::fs::rename would overwrite the target on Windows.)
+        crate::win::rename_no_replace(staging, target)
     }
-    fs::rename(staging, target)?;
-    Ok(())
+    #[cfg(not(windows))]
+    {
+        // Unix fallback for filesystems that cannot link: check, then rename.
+        if exists_no_follow(target) {
+            return Err(OpError::Exists);
+        }
+        fs::rename(staging, target)?;
+        Ok(())
+    }
 }
 
 /// Permissions for a copy: read/write/execute bits only, never setuid,

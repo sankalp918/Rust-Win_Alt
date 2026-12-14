@@ -1,11 +1,13 @@
-//! The only `unsafe` in the explorer: three Win32 shell calls.
+//! The only `unsafe` in the explorer: three Win32 shell calls and one
+//! non-replacing file move.
 #![allow(unsafe_code)]
 
 use crate::ops::OpError;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use windows_sys::Win32::Storage::FileSystem::GetLogicalDrives;
+use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS};
+use windows_sys::Win32::Storage::FileSystem::{GetLogicalDrives, MoveFileExW};
 use windows_sys::Win32::UI::Shell::{
     SHFileOperationW, ShellExecuteW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
     FOF_WANTNUKEWARNING, FO_DELETE, SHFILEOPSTRUCTW,
@@ -114,4 +116,28 @@ pub fn logical_drives() -> Vec<PathBuf> {
         .filter(|bit| mask & (1 << bit) != 0)
         .map(|bit| PathBuf::from(format!("{}:\\", (b'A' + bit as u8) as char)))
         .collect()
+}
+
+/// Rename `from` to `to`, failing with `OpError::Exists` if `to` exists.
+///
+/// `std::fs::rename` passes `MOVEFILE_REPLACE_EXISTING` on Windows and so
+/// silently overwrites; this call passes no flags, so the check and the
+/// move are one atomic operation on the same volume.
+pub fn rename_no_replace(from: &Path, to: &Path) -> Result<(), OpError> {
+    let from_w = wide(from.as_os_str())?;
+    let to_w = wide(to.as_os_str())?;
+    // SAFETY: both strings are NUL-terminated and live for the call; flags 0
+    // means "fail if the destination exists".
+    let ok = unsafe { MoveFileExW(from_w.as_ptr(), to_w.as_ptr(), 0) };
+    if ok != 0 {
+        return Ok(());
+    }
+    // SAFETY: plain thread-local error read.
+    let code = unsafe { GetLastError() };
+    if code == ERROR_ALREADY_EXISTS || code == ERROR_FILE_EXISTS {
+        return Err(OpError::Exists);
+    }
+    Err(OpError::Io(
+        std::io::Error::from_raw_os_error(code as i32).to_string(),
+    ))
 }
