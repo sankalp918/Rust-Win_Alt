@@ -29,8 +29,10 @@ jobs:
       - run: cargo build --release
       - uses: actions/upload-artifact@v4
         with:
-          name: rust-task-manager-windows
-          path: target/release/rust-task-manager.exe
+          name: windows-binaries
+          path: |
+            target/release/rust-task-manager.exe
+            target/release/rust-explorer.exe
 
   audit:
     runs-on: ubuntu-latest
