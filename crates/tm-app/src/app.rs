@@ -41,6 +41,10 @@ pub struct TaskManagerApp {
     interval_secs: f32,
     row_cache: Vec<Row>,
     cached_seq: u64,
+    /// True while the search box owns the keyboard; shortcuts are off then.
+    filter_focused: bool,
+    /// True while a row's right-click menu is open.
+    menu_open: bool,
 }
 
 const ROW_HEIGHT: f32 = 22.0;
@@ -69,13 +73,15 @@ impl TaskManagerApp {
             interval_secs,
             row_cache: Vec::new(),
             cached_seq: 0,
+            filter_focused: false,
+            menu_open: false,
         }
     }
 
     /// Rows for the current snapshot, recomputed only when the snapshot or
     /// the table settings change.
-    fn rows(&mut self, snapshot: &Snapshot, force: bool) -> &[Row] {
-        if force || snapshot.seq() != self.cached_seq {
+    fn rows(&mut self, snapshot: &Snapshot) -> &[Row] {
+        if snapshot.seq() != self.cached_seq {
             self.row_cache = self.table.rows(snapshot, &self.policy);
             self.cached_seq = snapshot.seq();
             // Drop a selection whose process has gone away.
@@ -121,7 +127,9 @@ impl TaskManagerApp {
             let search = egui::TextEdit::singleline(&mut self.filter)
                 .hint_text("Search by name, PID or user")
                 .desired_width(240.0);
-            if ui.add(search).changed() {
+            let search = ui.add(search);
+            self.filter_focused = search.has_focus();
+            if search.changed() {
                 self.table.set_filter(&self.filter);
                 self.cached_seq = 0;
             }
@@ -167,8 +175,9 @@ impl TaskManagerApp {
         let mut clicked_column: Option<Column> = None;
         let mut clicked_row: Option<ProcessKey> = None;
         let mut end_row: Option<ProcessKey> = None;
+        let mut menu_open = false;
         let selected = self.selected;
-        let rows: Vec<Row> = self.rows(snapshot, false).to_vec();
+        let rows: Vec<Row> = self.rows(snapshot).to_vec();
 
         let table = TableBuilder::new(ui)
             .striped(true)
@@ -238,7 +247,7 @@ impl TaskManagerApp {
                     if let Some(reason) = r.protected {
                         response.clone().on_hover_text(reason.message());
                     }
-                    response.context_menu(|ui| {
+                    let menu = response.context_menu(|ui| {
                         let enabled = r.protected.is_none();
                         if ui
                             .add_enabled(enabled, egui::Button::new("End task"))
@@ -251,14 +260,20 @@ impl TaskManagerApp {
                             ui.weak(reason.message());
                         }
                     });
+                    menu_open |= menu.is_some();
                 });
             });
+        self.menu_open = menu_open;
 
         // Freeze ordering while the pointer is over the table so rows do not
         // move away from under a click.
-        let hovered = ui.rect_contains_pointer(body.inner_rect);
-        if hovered != self.table.is_frozen() {
-            self.table.set_frozen(hovered);
+        // ... and also while a context menu or the confirmation dialog is up,
+        // so the row the user is acting on stays where they clicked it.
+        let pinned = ui.rect_contains_pointer(body.inner_rect)
+            || self.menu_open
+            || self.pending_end.is_some();
+        if pinned != self.table.is_frozen() {
+            self.table.set_frozen(pinned);
         }
 
         if let Some(c) = clicked_column {
@@ -366,7 +381,7 @@ impl TaskManagerApp {
     }
 
     fn status_bar(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot) {
-        let totals = Totals::of(self.rows(snapshot, false));
+        let totals = Totals::of(self.rows(snapshot));
         ui.horizontal(|ui| {
             ui.label(format!(
                 "{} of {} processes shown",
@@ -416,7 +431,7 @@ impl TaskManagerApp {
         if modal.should_close() || ctx.input(|i| i.key_pressed(Key::Escape)) {
             decision.get_or_insert(false);
         }
-        if ctx.input(|i| i.key_pressed(Key::Enter)) {
+        if !self.filter_focused && ctx.input(|i| i.key_pressed(Key::Enter)) {
             decision.get_or_insert(true);
         }
         match decision {
@@ -435,7 +450,10 @@ impl eframe::App for TaskManagerApp {
         let history = self.sampler.history();
 
         // Delete key ends the selected process (after confirmation).
-        if self.pending_end.is_none() && ctx.input(|i| i.key_pressed(Key::Delete)) {
+        if self.pending_end.is_none()
+            && !self.filter_focused
+            && ctx.input(|i| i.key_pressed(Key::Delete))
+        {
             if let Some(k) = self.selected {
                 self.request_end(&snapshot, k);
             }

@@ -40,7 +40,8 @@ pub struct Sampler {
     history: Arc<Mutex<History>>,
     interval_ms: Arc<AtomicU64>,
     on_sample: Callback,
-    stop: Option<Sender<()>>,
+    /// Dropped to stop the thread; a message on it forces an immediate sample.
+    wake: Option<Sender<()>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -64,7 +65,7 @@ impl Sampler {
         let history = Arc::new(Mutex::new(history));
         let interval_ms = Arc::new(AtomicU64::new(interval.as_millis() as u64));
         let on_sample: Callback = Arc::new(Mutex::new(None));
-        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        let (wake_tx, wake_rx) = mpsc::channel::<()>();
 
         let thread = {
             let slot = slot.clone();
@@ -77,9 +78,9 @@ impl Sampler {
                     let mut seq = 1u64;
                     loop {
                         let wait = Duration::from_millis(interval_ms.load(Ordering::Relaxed));
-                        match stop_rx.recv_timeout(wait) {
-                            Ok(()) | Err(RecvTimeoutError::Disconnected) => return,
-                            Err(RecvTimeoutError::Timeout) => {}
+                        match wake_rx.recv_timeout(wait) {
+                            Err(RecvTimeoutError::Disconnected) => return,
+                            Ok(()) | Err(RecvTimeoutError::Timeout) => {}
                         }
                         seq += 1;
                         let snap = source.sample(seq);
@@ -102,7 +103,7 @@ impl Sampler {
             history,
             interval_ms,
             on_sample,
-            stop: Some(stop_tx),
+            wake: Some(wake_tx),
             thread: Some(thread),
         }
     }
@@ -139,13 +140,16 @@ impl Sampler {
         let clamped = clamp_interval(interval);
         self.interval_ms
             .store(clamped.as_millis() as u64, Ordering::Relaxed);
+        if let Some(wake) = &self.wake {
+            let _ = wake.send(());
+        }
     }
 }
 
 impl Drop for Sampler {
     fn drop(&mut self) {
         // Dropping the sender disconnects the channel, which wakes the thread.
-        drop(self.stop.take());
+        drop(self.wake.take());
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
@@ -269,6 +273,31 @@ mod tests {
         assert_eq!(sampler.interval(), Sampler::MAX_INTERVAL);
         sampler.set_interval(Duration::from_millis(250));
         assert_eq!(sampler.interval(), Duration::from_millis(250));
+    }
+
+    #[test]
+    fn shortening_the_interval_wakes_the_sampler_promptly() {
+        let sampler = Sampler::spawn(
+            Box::new(Counting(Arc::new(AtomicUsize::new(0)))),
+            SamplerConfig {
+                interval: Duration::from_secs(60),
+                history_len: 4,
+            },
+        );
+        assert_eq!(sampler.latest().seq(), 1);
+        // Make sure the thread is really parked in its 60 s wait first.
+        std::thread::sleep(Duration::from_millis(300));
+        let t = Instant::now();
+        sampler.set_interval(Duration::from_millis(100));
+        assert!(wait_until(Duration::from_secs(5), || sampler
+            .latest()
+            .seq()
+            >= 2));
+        assert!(
+            t.elapsed() < Duration::from_secs(2),
+            "took {:?}, old 60 s wait was not interrupted",
+            t.elapsed()
+        );
     }
 
     #[test]

@@ -3,8 +3,15 @@
 //! Built on the `sysinfo` crate so the same code runs on Windows and Linux.
 //! Nothing here needs elevation; processes the current user cannot read
 //! simply report fewer details.
-#![forbid(unsafe_code)]
+//!
+//! `unsafe` is denied crate-wide and allowed in exactly one module,
+//! `win_terminate`, which wraps four Win32 calls.
+#![deny(unsafe_code)]
 #![warn(missing_docs)]
+
+#[cfg(windows)]
+mod win_terminate;
+pub mod win_time;
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -180,10 +187,42 @@ impl ProcessControl for SysinfoControl {
             .check(&name, key.pid())
             .map_err(ControlError::Protected)?;
 
+        self.os_terminate(proc_, pid, key)
+    }
+}
+
+impl SysinfoControl {
+    /// Identity-safe path: the handle pins the PID while we re-check the
+    /// creation time, then terminates through that same handle.
+    #[cfg(windows)]
+    fn os_terminate(
+        &self,
+        _proc: &sysinfo::Process,
+        _pid: Pid,
+        key: ProcessKey,
+    ) -> Result<(), ControlError> {
+        win_terminate::terminate(key.pid(), key.start_time())
+    }
+
+    /// Unix: SIGKILL by PID, then classify a refusal.
+    #[cfg(not(windows))]
+    fn os_terminate(
+        &self,
+        proc_: &sysinfo::Process,
+        pid: Pid,
+        key: ProcessKey,
+    ) -> Result<(), ControlError> {
         if proc_.kill() {
             return Ok(());
         }
-        // kill() only says "no". Distinguish "already gone" from "refused".
+        self.classify_refusal(pid, key)
+    }
+}
+
+#[cfg(not(windows))]
+impl SysinfoControl {
+    /// kill() only says "no". Distinguish "already gone" from "refused".
+    fn classify_refusal(&self, pid: Pid, key: ProcessKey) -> Result<(), ControlError> {
         let mut again = System::new().map_err(|e| ControlError::Os(e.to_string()))?;
         again.refresh_processes_specifics(
             ProcessesToUpdate::Some(&[pid]),

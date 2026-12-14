@@ -2353,6 +2353,7 @@ version = "0.1.0"
 dependencies = [
  "sysinfo",
  "tm-core",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

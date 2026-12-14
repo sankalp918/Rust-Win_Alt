@@ -17,7 +17,7 @@ network code at all.
   with a confirmation. Kernel, session and the task manager's own process are
   refused up front with an explanation.
 - Performance page: CPU, memory, swap, process count, uptime, and per-core charts
-  over the last two minutes.
+  over the last 120 samples (two minutes at the default 1 s update speed).
 - Update speed from 0.5 s to 5 s. Zero CPU use between samples: the window
   repaints only when a new sample arrives or you interact with it.
 
@@ -28,8 +28,10 @@ network code at all.
 - **No elevation.** Runs as a normal user. Processes you cannot end report
   "access denied" instead of asking for administrator rights.
 - **No persistence, no telemetry, no updater.** The program writes no files.
-- **`unsafe` is forbidden** in every crate; the only OS access is through the
-  `sysinfo` crate.
+- **`unsafe` is forbidden** everywhere except one small Windows module that
+  wraps four Win32 calls to end a process through a handle it holds, so the
+  PID cannot be reused between the identity check and the termination. All
+  other OS access goes through the `sysinfo` crate.
 - All dependencies come from crates.io; `cargo audit` runs in CI.
 
 ## Layout
