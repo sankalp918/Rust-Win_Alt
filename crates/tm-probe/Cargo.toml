@@ -1,0 +1,11 @@
+[package]
+name = "tm-probe"
+description = "Operating system process sampler backed by sysinfo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tm-core.workspace = true
+sysinfo.workspace = true

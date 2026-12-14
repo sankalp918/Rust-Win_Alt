@@ -1,0 +1,10 @@
+[package]
+name = "tm-core"
+description = "Platform-neutral process model, sampler loop, history and table view model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+arc-swap.workspace = true
