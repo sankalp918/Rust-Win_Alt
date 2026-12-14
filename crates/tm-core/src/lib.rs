@@ -11,3 +11,4 @@ pub mod model;
 pub mod policy;
 pub mod sampler;
 pub mod source;
+pub mod table;
