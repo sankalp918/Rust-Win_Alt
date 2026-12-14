@@ -581,6 +581,44 @@ mod tests {
     }
 
     #[test]
+    fn five_thousand_processes_sort_and_filter_within_budget() {
+        // Load simulation: a machine with 5000 processes, counters jittering
+        // every sample, the user typing a filter. Each rows() call must stay
+        // far below one sampling interval even in a debug build.
+        let mut m = TableModel::default();
+        let make = |tick: u32| {
+            snap(
+                (0..5000u32)
+                    .map(|i| {
+                        p(
+                            i + 10,
+                            &format!("proc{i}.exe"),
+                            ((i * 7 + tick) % 1000) as f32 / 10.0,
+                            (i as u64) << 12,
+                        )
+                    })
+                    .collect(),
+            )
+        };
+        let start = std::time::Instant::now();
+        for tick in 0..20 {
+            let rows = m.rows(&make(tick), &policy());
+            assert_eq!(rows.len(), 5000);
+        }
+        m.set_filter("proc12");
+        for tick in 0..20 {
+            let rows = m.rows(&make(tick), &policy());
+            assert_eq!(rows.len(), 111, "proc12, proc12x, proc12xx, proc12xxx");
+        }
+        let per_call = start.elapsed() / 40;
+        assert!(
+            per_call < std::time::Duration::from_millis(100),
+            "{per_call:?} per rows() call"
+        );
+        assert!(m.remembered_rows() <= 5000);
+    }
+
+    #[test]
     fn totals_are_summed_over_visible_rows_only() {
         let mut m = TableModel::default();
         m.set_filter("a");
