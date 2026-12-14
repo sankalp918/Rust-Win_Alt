@@ -1,6 +1,13 @@
 [workspace]
 resolver = "2"
-members = ["crates/tm-core", "crates/tm-probe", "crates/tm-app"]
+members = [
+    "crates/tm-core",
+    "crates/tm-probe",
+    "crates/tm-app",
+    "crates/fx-core",
+    "crates/fx-fs",
+    "crates/fx-app",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,6 +18,9 @@ rust-version = "1.85"
 [workspace.dependencies]
 tm-core = { path = "crates/tm-core" }
 tm-probe = { path = "crates/tm-probe" }
+fx-core = { path = "crates/fx-core" }
+fx-fs = { path = "crates/fx-fs" }
+tempfile = "3"
 arc-swap = "1.9"
 sysinfo = "0.40"
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }

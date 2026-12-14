@@ -1,0 +1,10 @@
+[package]
+name = "fx-core"
+description = "Platform-neutral file explorer logic: entries, naming rules, listing view model, navigation, clipboard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tm-core.workspace = true

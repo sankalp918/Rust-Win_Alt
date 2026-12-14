@@ -1,0 +1,18 @@
+[package]
+name = "fx-app"
+description = "File explorer desktop application (egui)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "rust-explorer"
+path = "src/main.rs"
+
+[dependencies]
+fx-core.workspace = true
+fx-fs.workspace = true
+eframe.workspace = true
+egui.workspace = true
+egui_extras.workspace = true

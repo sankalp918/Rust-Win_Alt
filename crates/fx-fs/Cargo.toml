@@ -1,0 +1,16 @@
+[package]
+name = "fx-fs"
+description = "Filesystem access for the explorer: listing, copy engine, trash, open, drives"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+fx-core.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+tempfile.workspace = true
