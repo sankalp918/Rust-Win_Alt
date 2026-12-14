@@ -201,6 +201,67 @@ run after the load. This program does the opposite:
 - `unsafe` lives in one audited module (`crates/ev-probe/src/win.rs`) with
   RAII handles; every other crate forbids it.
 
+## Making them the default tools (optional)
+
+Out of the box the three programs sit beside the built-in ones. Nothing in
+the code changes system settings, so "replacing" a native tool is a
+setting you apply yourself, per machine, and can undo. The honest summary:
+Task Manager and Event Viewer can be redirected cleanly; Explorer can be
+made the one-click way to open folders but must not be swapped out.
+
+`scripts\make-default.ps1` applies and removes all of it. Copy the three
+`.exe` files to a permanent folder first (for example `C:\Tools\rust-win-alt`),
+because the settings point at absolute paths:
+
+```
+# elevated PowerShell, from the repository folder
+powershell -ExecutionPolicy Bypass -File scripts\make-default.ps1 -Install -BinDir C:\Tools\rust-win-alt
+powershell -ExecutionPolicy Bypass -File scripts\make-default.ps1 -Status
+powershell -ExecutionPolicy Bypass -File scripts\make-default.ps1 -Restore
+```
+
+Add `-TaskManager`, `-EventViewer` or `-ExplorerMenu` to do only one part;
+`-ExplorerMenu` alone does not need elevation.
+
+What each part does, and how to do it by hand:
+
+- **Task Manager** (Ctrl+Shift+Esc, Ctrl+Alt+Del, the taskbar menu, Win+X):
+  Windows launches `taskmgr.exe`, and a `Debugger` value under
+  `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution
+  Options\taskmgr.exe` makes it start that program instead, with the
+  original command line appended (which `rust-task-manager.exe` ignores).
+  This is the same switch Sysinternals Process Explorer flips for "Replace
+  Task Manager". By hand: create that key and set `Debugger` to the quoted
+  full path of `rust-task-manager.exe`. Undo: delete the value.
+- **Event Viewer** (Start menu, Win+X, `Run > eventvwr`): the same `Debugger`
+  value under `...\Image File Execution Options\eventvwr.exe`. Opening
+  `eventvwr.msc` directly still gets the MMC version; the Security log
+  still needs an elevated start.
+- **Explorer**: do **not** redirect `explorer.exe`. That process is also the
+  desktop, taskbar and Start menu; replacing it leaves you with no shell.
+  Instead the script adds *Open in Rust Explorer* to the right-click menu
+  of folders, folder backgrounds and drives, for the current user only
+  (`HKCU\Software\Classes\Directory\shell\RustWinAlt.Explorer` and the
+  `Background` and `Drive` equivalents, with command
+  `"rust-explorer.exe" "%V"`). On Windows 11 it appears under *Show more
+  options*. For **Win+E**, use PowerToys Keyboard Manager: remap the
+  shortcut `Win+E` to *Run program* with the path of `rust-explorer.exe`.
+  Pinning the exe to the taskbar covers the rest.
+
+Caveats worth knowing before you do this:
+
+- The redirect points at an absolute path. If you move or delete the exe,
+  run `-Restore` first (or delete the `Debugger` value), or Task Manager
+  will not open until you do.
+- Because malware also abuses the Image File Execution Options key, some
+  security products warn about any program that writes it. The script
+  only writes the two values above and refuses to overwrite a `Debugger`
+  it did not set; if your antivirus objects, keep just `-ExplorerMenu`.
+- The redirect applies to every user on the machine and survives Windows
+  updates; the Explorer menu entry is per user.
+- Updating: build or download a new version and overwrite the files in the
+  same folder; the settings keep pointing at them.
+
 ## Comparing with the built-in tools
 
 You do not strictly need a comparison to use the programs, but it is the
@@ -245,6 +306,7 @@ and a difference on Event Viewer and large folders.
 | `crates/ev-probe` | Event sources: the Windows Event Log API behind a trait, plus a deterministic 200 000-event fixture used on other platforms and in tests. |
 | `crates/ev-app` | The event viewer `egui` window, loader and message threads, benchmark. |
 | `scripts/measure.ps1` | PowerShell script that times start-up and idle cost of any program for native-vs-Rust comparisons. |
+| `scripts/make-default.ps1` | Applies, shows or removes the optional "open these instead of the built-in tools" settings. |
 
 ## Building
 
