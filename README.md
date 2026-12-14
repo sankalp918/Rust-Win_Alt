@@ -1,6 +1,6 @@
-# rust-task-manager
+# Rust-Win_Alt
 
-Two small, fast desktop tools for Windows (they also run on Linux), written in
+Fast, safe Rust replacements for slow built-in Windows tools. Two small desktop tools for Windows (they also run on Linux), written in
 Rust from scratch:
 
 - **Task Manager** (`rust-task-manager.exe`): live process list, End task with
